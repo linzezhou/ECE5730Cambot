@@ -1,0 +1,872 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#E6E7E3">
+<title>PicoCar</title>
+<style>
+  :root {
+    --alu:   #E6E7E3;   /* base: aluminium */
+    --plate: #F5F5F2;   /* raised surface */
+    --ink:   #1C1F22;   /* graphite */
+    --mute:  #6C7176;   /* secondary text */
+    --hair:  #C9CBC6;   /* hairlines */
+    --go:    #2F8F55;   /* OK */
+    --warn:  #E8B400;   /* caution / safety yellow */
+    --stop:  #D42A1F;   /* stop red */
+    --fs: 17px;
+    --serif: "Times New Roman", Times, "Songti SC", "STSong", "Noto Serif CJK SC", serif;
+    --num: var(--serif);
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html { font-size: var(--fs); background: var(--alu); }
+  html, body { margin: 0; overscroll-behavior: none; }
+  body {
+    min-height: 100dvh; display: flex; flex-direction: column;
+    color: var(--ink); background: var(--alu);
+    font-family: var(--serif);
+    padding: max(10px, env(safe-area-inset-top)) 16px max(10px, env(safe-area-inset-bottom));
+    -webkit-user-select: none; user-select: none;
+  }
+  button { font: inherit; color: inherit; }
+  button:focus-visible, input:focus-visible { outline: 3px solid #2563EB; outline-offset: 2px; }
+
+  /* ---------- top: status capsule ---------- */
+  .top { display: grid; grid-template-columns: 44px 1fr 44px; align-items: center; gap: 8px; }
+  .corner {
+    height: 36px; border: 0; border-radius: 18px; background: transparent;
+    font-weight: 600; font-size: 0.9rem; color: var(--mute);
+  }
+  .island {
+    justify-self: center; display: flex; align-items: center; gap: 8px;
+    height: 36px; padding: 0 16px 0 12px; border-radius: 18px;
+    background: var(--ink); color: #fff; font-size: 0.88rem; font-weight: 600;
+    max-width: 100%; white-space: nowrap; overflow: hidden;
+    transition: background-color .25s;
+  }
+  .island .led { width: 8px; height: 8px; border-radius: 50%; background: #8A8F94; flex: none; }
+  .island.on .led { background: #4ADE80; }
+  .island.warn { background: var(--warn); color: var(--ink); }
+  .island.warn .led { background: var(--ink); }
+  .island.stop { background: var(--stop); }
+  .island.stop .led { background: #fff; }
+
+  /* ---------- four directions: car seen from above, a distance on each side;
+                 link stats sit in the four corners so no extra row is needed ---------- */
+  .radar {
+    display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; justify-items: center;
+    grid-template-areas: "s1 f s2" "l c r" "s3 b n"; column-gap: 6px; margin-top: 4px;
+  }
+  .dir { text-align: center; line-height: 1.05; }
+  .dir.front { grid-area: f; }
+  .dir.left  { grid-area: l; justify-self: end; text-align: right; }
+  .dir.right { grid-area: r; justify-self: start; text-align: left; }
+  .dir.rear  { grid-area: b; }
+  .dir .lbl  { font-size: 0.75rem; color: var(--mute); white-space: nowrap; }
+  .dir .num  { font-family: var(--num); font-weight: 700; font-size: 1.6rem; letter-spacing: -0.01em;
+               font-variant-numeric: lining-nums tabular-nums; white-space: nowrap; }
+  .dir.front .num { font-size: 2.3rem; }
+  .dir .num small { font-size: 0.85rem; font-weight: 600; color: var(--mute); margin-left: 2px; }
+  .dir .sub:not(:empty)::before { content: " · "; }
+  .dir .hint { font-size: 0.7rem; color: var(--mute); }
+  .dir.near .num    { color: #8A6A00; }
+  .dir.blocked .num { color: var(--stop); }
+  .dir.none .num    { color: var(--hair); }
+  #car { grid-area: c; width: 100px; height: 100px; display: block; }
+
+  .cs { font-size: 0.7rem; color: var(--mute); line-height: 1.2; }
+  .cs .val { font-family: var(--num); font-weight: 700; font-size: 1rem; color: var(--ink);
+             font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .cs.s1 { grid-area: s1; justify-self: start; align-self: start; }
+  .cs.s2 { grid-area: s2; justify-self: end; align-self: start; text-align: right; }
+  .cs.s3 { grid-area: s3; justify-self: start; align-self: end; }
+  .radar .note { grid-area: n; justify-self: end; align-self: end; text-align: right;
+                 font-size: 0.75rem; line-height: 1.25; max-width: 9.5em; }
+  .radar .note.warn { color: #8A6A00; }
+
+  /* ---------- joystick ---------- */
+  .stick { flex: 1; display: flex; align-items: center; justify-content: center; min-height: 0; padding: 6px 0; }
+  #pad {
+    --d: min(58vw, 30dvh, 240px);
+    position: relative; width: var(--d); height: var(--d); border-radius: 50%; touch-action: none;
+    background: radial-gradient(circle at 50% 50%, #DADBD6 0 64%, #D2D3CE 65% 100%);
+    box-shadow: inset 0 2px 6px rgba(28,31,34,.18), 0 1px 0 #fff;
+  }
+  #pad .tick { position: absolute; background: #BDBFBA; }
+  #pad .tick.v { left: 50%; top: 10%; bottom: 10%; width: 1px; }
+  #pad .tick.h { top: 50%; left: 10%; right: 10%; height: 1px; }
+  #knob {
+    position: absolute; left: 31%; top: 31%; width: 38%; height: 38%; border-radius: 50%;
+    background: radial-gradient(circle at 40% 35%, #3A3F44, var(--ink) 70%);
+    box-shadow: 0 6px 14px rgba(28,31,34,.35), inset 0 1px 0 rgba(255,255,255,.18);
+    pointer-events: none; transition: transform .12s ease-out;
+  }
+  #pad.dragging #knob { transition: none; }
+  #knob::after { content: ""; position: absolute; inset: 38%; border-radius: 50%; background: rgba(255,255,255,.12); }
+
+  /* ---------- speed ---------- */
+  .speed { display: flex; align-items: center; gap: 12px; margin-bottom: 8px; }
+  .speed label { font-size: 0.85rem; color: var(--mute); flex: none; }
+  .speed output { font-family: var(--num); font-weight: 600; width: 4.6em; text-align: right; flex: none;
+                  font-variant-numeric: tabular-nums; }
+  input[type=range] { flex: 1; -webkit-appearance: none; appearance: none; height: 32px; background: transparent; }
+  input[type=range]::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: var(--hair); }
+  input[type=range]::-webkit-slider-thumb {
+    -webkit-appearance: none; width: 26px; height: 26px; margin-top: -11px; border-radius: 50%;
+    background: var(--plate); border: 1px solid var(--hair); box-shadow: 0 2px 5px rgba(0,0,0,.2);
+  }
+
+  /* ---------- recall: graphite outline; graphite fill while recalling, green on arrival ---------- */
+  .actions { display: grid; grid-template-columns: 1fr 1.25fr; gap: 10px; }
+  #recall {
+    height: 64px; border-radius: 16px; padding: 0 6px;
+    border: 1.5px solid var(--ink); background: var(--plate); cursor: pointer;
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+    font-size: 1rem; font-weight: 700; line-height: 1.15;
+  }
+  #recall .sub { font-size: 0.75rem; font-weight: 400; color: var(--mute); }
+  #recall.active { background: var(--ink); color: #fff; }
+  #recall.active .sub { color: #C9CBC6; }
+  #recall.done { background: var(--go); border-color: var(--go); color: #fff; }
+  #recall.done .sub { color: #E3F3E8; }
+  #recall:disabled { opacity: .4; }
+
+  /* ---------- stop: red key on a yellow plate, hazard stripes when latched ---------- */
+  #estop {
+    width: 100%; height: 64px; border-radius: 16px; border: 0; padding: 6px;
+    background: var(--warn); cursor: pointer;
+  }
+  #estop span {
+    display: flex; align-items: center; justify-content: center; height: 100%; border-radius: 11px;
+    background: var(--stop); color: #fff; font-size: 1.25rem; font-weight: 700;
+    box-shadow: inset 0 -3px 0 rgba(0,0,0,.18);
+  }
+  #estop:active span { transform: translateY(1px); box-shadow: none; }
+  #estop.latched {
+    background: repeating-linear-gradient(-45deg, var(--warn) 0 14px, var(--ink) 14px 28px);
+  }
+  #estop.latched span { background: var(--ink); color: var(--warn); font-size: 1.05rem; box-shadow: none; }
+
+  /* ---------- [web] map: shares the joystick's place, a small button switches ---------- */
+  .stick { position: relative; --d: min(58vw, 30dvh, 240px); }
+  #pad { --d: inherit; }
+  #mapwrap { display: none; position: relative; width: 100%; height: min(42dvh, 340px); }
+  .stick.showmap #pad { display: none; }
+  .stick.showmap #mapwrap { display: block; }
+  /* [cal] RSSI calibration panel: same place as the stick, opened by tapping the BLE signal corner */
+  #calwrap { display: none; width: 100%; height: min(42dvh, 340px); box-sizing: border-box; padding: 12px 14px;
+    border-radius: 12px; background: var(--plate); border: 1px solid var(--hair); font-size: 0.85rem; }
+  .stick.showcal #pad, .stick.showcal #mapwrap { display: none; }
+  .stick.showcal #calwrap { display: flex; flex-direction: column; gap: 8px; }
+  #calLive { font-family: var(--num); font-weight: 700; font-size: 2rem; }
+  #calwrap .row { display: flex; gap: 8px; }
+  #calwrap .row button { flex: 1; font: inherit; padding: 8px; border-radius: 10px; border: 1.5px solid var(--ink);
+    background: var(--plate); cursor: pointer; }
+  #calwrap .row button:disabled { opacity: .4; }
+  #calwrap .res { font-family: var(--num); line-height: 1.5; }
+  #calwrap .hint { color: var(--mute); font-size: 0.75rem; }
+  .cs.s1 { cursor: pointer; }
+  #map { display: block; width: 100%; height: 100%; border-radius: 12px;
+    background: var(--plate); border: 1px solid var(--hair); box-sizing: border-box; }
+  #mapwrap .ov { position: absolute; font-size: 0.7rem; color: var(--mute); pointer-events: none; }
+  #pose { left: 10px; top: 8px; font-family: var(--num); font-weight: 600; color: var(--ink) !important; }
+  #mapInfo { left: 10px; bottom: 8px; }
+  .mini { position: absolute; font: inherit; font-size: 0.75rem; color: var(--ink); background: var(--plate);
+    border: 1px solid var(--hair); border-radius: 8px; padding: 3px 9px; cursor: pointer; z-index: 2; }
+  #mapToggle { right: 0; top: 0; }
+  #mapClear { right: 8px; bottom: 8px; }
+  .speed .real { font-family: var(--num); font-size: 0.85rem; color: var(--mute); flex: none; }
+
+  /* ---------- [gimbal] mini attitude indicator, top left of the joystick ---------- */
+  #gim { position: absolute; left: 0; top: 0; z-index: 3; display: flex; align-items: flex-start; gap: 8px; }
+  .stick.showmap #gim, .stick.showcal #gim { display: none; }
+  #gimBtn { display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 0; border: 0;
+    background: none; cursor: pointer; font: inherit; color: var(--ink); }
+  #gimBtn svg { width: 58px; height: 58px; display: block; overflow: visible;
+    filter: drop-shadow(0 2px 4px rgba(28,31,34,.28)); transition: opacity .3s; }
+  #gimBtn .glbl { font-size: 0.7rem; color: var(--mute); letter-spacing: .06em; }
+  #gimBtn[aria-expanded="true"] .glbl { color: var(--ink); font-weight: 600; }
+  #gimRing { fill: none; stroke: var(--hair); stroke-width: 3.2; transition: stroke .3s; }
+  #gim[data-s="ok"]  #gimRing { stroke: var(--go); }
+  #gim[data-s="cal"] #gimRing { stroke: var(--warn); animation: gimPulse 1.2s ease-in-out infinite; }
+  #gim[data-s="err"] #gimRing { stroke: var(--stop); }
+  #gim[data-s="off"] svg { opacity: .5; }
+  @keyframes gimPulse { 50% { stroke-opacity: .3; } }
+  #gimWorld, #gimTgt { transition: transform .12s linear; }
+  #gimPanel { width: 214px; padding: 10px 12px 9px; border-radius: 12px; background: var(--plate);
+    border: 1px solid var(--hair); box-shadow: 0 8px 22px rgba(28,31,34,.18); font-size: 0.8rem;
+    display: flex; flex-direction: column; gap: 6px; }
+  #gimPanel[hidden] { display: none; }
+  .gseg { display: flex; padding: 2px; border-radius: 9px; background: var(--alu); }
+  .gseg button { flex: 1; font: inherit; font-size: 0.78rem; padding: 6px 0; border: 0; border-radius: 7px;
+    background: transparent; color: var(--mute); cursor: pointer; transition: background .2s, color .2s; }
+  .gseg button.on { background: var(--ink); color: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.25); }
+  .grow { display: grid; grid-template-columns: 2.6em 1fr 3.4em; align-items: center; gap: 6px; transition: opacity .2s; }
+  .grow > span { color: var(--mute); font-size: 0.75rem; }
+  .grow output { font-family: var(--num); font-weight: 600; text-align: right; }
+  .grow input[type=range] { height: 26px; min-width: 0; }
+  #gimPanel.level .grow { opacity: .45; }
+  #gimSt { font-size: 0.72rem; color: var(--mute); font-family: var(--num); min-height: 1.2em; }
+
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+</head>
+<body>
+<div class="top">
+  <button class="corner" id="font" aria-label="字号">Aa</button>
+  <div class="island" id="island" role="status" aria-live="polite"><span class="led"></span><span id="islandText"></span></div>
+  <button class="corner" id="lang" aria-label="language">EN</button>
+</div>
+
+<section class="radar">
+  <div class="cs s1"><div data-t="rssi"></div><div class="val" id="rssi">—</div></div>
+  <div class="dir front" id="d_front">
+    <div class="lbl"><span data-t="front"></span><span class="sub" id="s_front"></span></div>
+    <div class="num"><span id="v_front">—</span><small id="u_front">cm</small></div></div>
+  <div class="cs s2"><div data-t="phone"></div><div class="val" id="phone">—</div></div>
+
+  <div class="dir left none" id="d_left">
+    <div class="lbl" data-t="left"></div>
+    <div class="num"><span id="v_left">—</span></div>
+    <div class="hint" data-t="noSensor"></div></div>
+  <svg id="car" viewBox="0 0 124 124" aria-hidden="true">
+    <path id="a_front" fill="none" stroke-linecap="round"/>
+    <path id="a_right" fill="none" stroke-linecap="round"/>
+    <path id="a_rear"  fill="none" stroke-linecap="round"/>
+    <path id="a_left"  fill="none" stroke-linecap="round" stroke="#C9CBC6" stroke-width="2" stroke-dasharray="3 5"/>
+    <rect x="29" y="49" width="8" height="26" rx="3" fill="#3A3F44"/>
+    <rect x="87" y="49" width="8" height="26" rx="3" fill="#3A3F44"/>
+    <circle cx="62" cy="62" r="27" fill="#1C1F22"/>
+    <path d="M62 41 L69 53 L55 53 Z" fill="#F5F5F2"/>
+  </svg>
+  <div class="dir right" id="d_right">
+    <div class="lbl"><span data-t="right"></span><span class="sub" id="s_right"></span></div>
+    <div class="num"><span id="v_right">—</span><small id="u_right">cm</small></div></div>
+
+  <div class="cs s3"><div data-t="link"></div><div class="val" id="link">—</div></div>
+  <div class="dir rear" id="d_rear">
+    <div class="num"><span id="v_rear">—</span><small id="u_rear">cm</small></div>
+    <div class="lbl"><span data-t="rear"></span><span class="sub" id="s_rear"></span></div></div>
+  <div class="note" id="note"></div>
+</section>
+
+<section class="stick" id="stick">
+  <button class="mini" id="mapToggle"></button>
+  <div id="gim" data-s="off">
+    <button id="gimBtn" aria-expanded="false" aria-controls="gimPanel">
+      <svg viewBox="-32 -32 64 64" aria-hidden="true">
+        <defs>
+          <clipPath id="gimClip"><circle r="27"/></clipPath>
+          <linearGradient id="gimSky" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0" stop-color="#4F86BD"/><stop offset="1" stop-color="#A7C9E8"/></linearGradient>
+          <linearGradient id="gimGnd" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0" stop-color="#8C7155"/><stop offset="1" stop-color="#4E3D2E"/></linearGradient>
+        </defs>
+        <g clip-path="url(#gimClip)">
+          <g id="gimWorld">
+            <rect x="-90" y="-90" width="180" height="90" fill="url(#gimSky)"/>
+            <rect x="-90" y="0" width="180" height="90" fill="url(#gimGnd)"/>
+            <line x1="-90" x2="90" y1="0" y2="0" stroke="#fff" stroke-width="1.3"/>
+            <g stroke="#fff" stroke-width="0.8" stroke-opacity=".8">
+              <line x1="-5" x2="5" y1="-8" y2="-8"/><line x1="-5" x2="5" y1="8" y2="8"/>
+              <line x1="-8" x2="8" y1="-16" y2="-16"/><line x1="-8" x2="8" y1="16" y2="16"/>
+            </g>
+          </g>
+          <line id="gimTgt" x1="-19" x2="19" y1="0" y2="0" stroke="#E8B400" stroke-width="1.6"
+                stroke-dasharray="3 2.2" stroke-linecap="round"/>
+        </g>
+        <path d="M-15 0 H-6 L0 4.5 L6 0 H15" fill="none" stroke="#fff" stroke-width="4.4"
+              stroke-linecap="round" stroke-linejoin="round" stroke-opacity=".9"/>
+        <path d="M-15 0 H-6 L0 4.5 L6 0 H15" fill="none" stroke="#1C1F22" stroke-width="2.2"
+              stroke-linecap="round" stroke-linejoin="round"/>
+        <circle r="1.6" fill="#1C1F22"/>
+        <circle id="gimRing" r="28.6"/>
+        <path d="M0 -31.5 L-2.6 -27 H2.6 Z" fill="#1C1F22"/>
+      </svg>
+      <span class="glbl" data-t="gimbal"></span>
+    </button>
+    <div id="gimPanel" hidden>
+      <div class="gseg" role="group">
+        <button id="gimLevel" data-t="gimLevel"></button><button id="gimSet" data-t="gimSet"></button>
+      </div>
+      <label class="grow"><span>Pitch</span><input type="range" id="gimP" min="-90" max="90" step="1" value="0"><output id="gimPv">0°</output></label>
+      <label class="grow"><span>Roll</span><input type="range" id="gimR" min="-45" max="45" step="1" value="0"><output id="gimRv">0°</output></label>
+      <div id="gimSt"></div>
+    </div>
+  </div>
+  <div id="pad" role="application" aria-label="joystick">
+    <div class="tick v"></div><div class="tick h"></div><div id="knob"></div>
+  </div>
+  <div id="mapwrap">
+    <canvas id="map"></canvas>
+    <span class="ov" id="pose">—</span>
+    <span class="ov" id="mapInfo"></span>
+    <button class="mini" id="mapClear" data-t="mapClear"></button>
+  </div>
+  <div id="calwrap">
+    <div><span data-t="calRaw"></span> <span id="calLive">—</span></div>
+    <div class="row"><button id="cal1">1 m</button><button id="cal3">3 m</button><button id="calClose" data-t="calClose"></button></div>
+    <div class="res" id="calRes"></div>
+    <div class="hint" data-t="calHint"></div>
+  </div>
+</section>
+
+<div class="speed">
+  <label for="vmax" data-t="maxspeed"></label>
+  <input type="range" id="vmax" min="0.05" max="0.50" step="0.05" value="0.25">
+  <output id="vmaxOut">0.25 m/s</output>
+  <span class="real" id="vreal"></span>
+</div>
+
+<div class="actions">
+  <button id="recall"><span id="recallText"></span><span class="sub" id="recallSub"></span></button>
+  <button id="estop"><span id="estopText"></span></button>
+</div>
+
+
+<script>
+"use strict";
+// ---------------- text ----------------
+const TEXT = {
+  zh: {
+    gimbal: "云台", gimLevel: "恒定角度", gimSet: "指定角度", gimOff: "未连接", gimCal: "校准中，底座别动",
+    gimImu: "相机 IMU 无数据", gimReal: "实际", gimPend: "等待云台",
+    front: "前方", left: "左侧", right: "右侧", rear: "后方", noSensor: "无传感器", rearClear: "近处无障碍",
+    rssi: "蓝牙信号", phone: "离手机", link: "链路", maxspeed: "最高速度",
+    offline: "未连接", NORMAL: "已连接", BACKING: "自动后退", HOLD: "前方受阻", TIMEOUT: "已停车", estopOn: "急停中",
+    noteOffline: "连上 PicoCar 的 Wi-Fi 后会自动连接",
+    noteBACKING: "太近了，正在后退",
+    noteHOLD: "可以转向或后退",
+    noteTIMEOUT: "没有收到指令，已停车",
+    noteSide: "右侧有障碍",
+    noteRear: "后方太近，不能后退",
+    tof: "近距离",
+    estop: "急停", estopLatched: "已急停，轻触解除",
+    recall: "召回到手机", recallOn: "召回中", recallCancel: "轻触取消", recallDone: "已到达", recallEnd: "轻触结束",
+    R1: "规划", R2: "转向", R3: "前进", R4: "绕开障碍", R5: "脱困", R6: "等待避障", R7: "已到达", R8: "没有蓝牙信号", R9: "没找到，已停下",
+    real: "实际", stall: "轮子卡住，已停车", map: "地图", stick: "摇杆", mapClear: "清除", mapPhone: "● 手机估计位置", mapScale: "格子 = 0.5 m",
+    noteNoBle: "召回要用蓝牙：先用 nRF Connect 连上 PicoCar",
+    noteGiveUp: "3 分钟没找到，轻触按钮结束",
+    noteLatched: "车已停止锁定：摇杆回到中间即可解除",
+    calRaw: "原始 RSSI", calClose: "关闭", calRun: "采样中", calHint: "保持蓝牙连接，手机与车同高、静止、中间无遮挡。每个距离采 30 秒。",
+  },
+  en: {
+    gimbal: "Gimbal", gimLevel: "Level", gimSet: "Set angle", gimOff: "Not connected", gimCal: "Calibrating, keep still",
+    gimImu: "No camera IMU data", gimReal: "now", gimPend: "waiting",
+    front: "Ahead", left: "Left", right: "Right", rear: "Behind", noSensor: "no sensor", rearClear: "clear",
+    rssi: "BLE signal", phone: "To phone", link: "Link", maxspeed: "Max speed",
+    offline: "Not connected", NORMAL: "Connected", BACKING: "Backing off", HOLD: "Blocked", TIMEOUT: "Stopped", estopOn: "E-stop on",
+    noteOffline: "Join the PicoCar Wi-Fi and this page connects",
+    noteBACKING: "Too close, backing off",
+    noteHOLD: "You can turn or reverse",
+    noteTIMEOUT: "No commands received, stopped",
+    noteSide: "Something on the right",
+    noteRear: "Too close behind, can't reverse",
+    tof: "close range",
+    estop: "Stop", estopLatched: "Stopped. Tap to release",
+    recall: "Come to me", recallOn: "Coming", recallCancel: "tap to cancel", recallDone: "Arrived", recallEnd: "tap to finish",
+    R1: "planning", R2: "turning", R3: "driving", R4: "going around", R5: "getting unstuck", R6: "waiting (safety)", R7: "arrived", R8: "no Bluetooth signal", R9: "gave up",
+    real: "real", stall: "Wheel stalled, stopped", map: "Map", stick: "Joystick", mapClear: "Clear", mapPhone: "● phone estimate", mapScale: "grid = 0.5 m",
+    noteNoBle: "Recall needs Bluetooth: connect to PicoCar in nRF Connect first",
+    noteGiveUp: "Not found in 3 minutes. Tap the button to finish",
+    noteLatched: "Stop is latched: centre the stick to release",
+    calRaw: "raw RSSI", calClose: "close", calRun: "sampling", calHint: "Keep BLE connected; phone level with the car, still, nothing in between. 30 s per distance.",
+  },
+};
+const STATES = ["NORMAL", "BACKING", "HOLD", "TIMEOUT"];
+const RS_ARRIVED = 7, RS_NOSIG = 8, RS_GIVEUP = 9;   // [web] nav_state_t numbers
+const $ = (id) => document.getElementById(id);
+function store(k, v) { try { localStorage.setItem(k, v); } catch (e) {} }
+function load(k, d) { try { return localStorage.getItem(k) ?? d; } catch (e) { return d; } }
+
+let lang = load("lang", "zh");
+const SIZES = [15, 17, 19, 21];
+let fontPx = parseInt(load("font", "17"), 10);
+const T = (k) => TEXT[lang][k] ?? "";
+
+function applyText() {
+  document.documentElement.lang = lang;
+  document.querySelectorAll("[data-t]").forEach((el) => (el.textContent = T(el.dataset.t)));
+  $("lang").textContent = lang === "zh" ? "EN" : "中";
+  render(); renderEstop(); renderRecall();
+  $("mapToggle").textContent = showMap ? T("stick") : T("map");
+  renderGim();                                  // [gimbal]
+}
+$("lang").onclick = () => { lang = lang === "zh" ? "en" : "zh"; store("lang", lang); applyText(); };
+$("font").onclick = () => {
+  fontPx = SIZES[(SIZES.indexOf(fontPx) + 1) % SIZES.length] || 17;
+  store("font", fontPx);
+  document.documentElement.style.setProperty("--fs", fontPx + "px");
+};
+document.documentElement.style.setProperty("--fs", fontPx + "px");
+
+// ---------------- four directions ----------------
+// An arc on each side of the car: thicker as the obstacle gets closer, yellow when near,
+// red when the car reports that side as blocked. There is no sensor on the left.
+const ARC_R = 46, ARC_HALF = 34;
+(function drawArcs() {
+  const at = (deg) => [62 + ARC_R * Math.cos(deg * Math.PI / 180), 62 + ARC_R * Math.sin(deg * Math.PI / 180)];
+  for (const [k, deg] of [["front", -90], ["right", 0], ["rear", 90], ["left", 180]]) {
+    const [x0, y0] = at(deg - ARC_HALF), [x1, y1] = at(deg + ARC_HALF);
+    $("a_" + k).setAttribute("d", `M${x0.toFixed(1)} ${y0.toFixed(1)} A${ARC_R} ${ARC_R} 0 0 1 ${x1.toFixed(1)} ${y1.toFixed(1)}`);
+  }
+})();
+const fmtCm = (cm) => (cm < 10 ? cm.toFixed(1) : String(Math.round(cm)));   // one decimal below 10 cm
+function setDir(k, cm, blocked, nearCm, sub) {
+  const has = cm !== null && cm !== undefined;
+  const near = has && cm < nearCm;
+  $("v_" + k).textContent = has ? fmtCm(cm) : "—";
+  $("u_" + k).style.visibility = has ? "visible" : "hidden";
+  $("s_" + k).textContent = sub || "";
+  $("d_" + k).className = "dir " + k + (blocked ? " blocked" : near ? " near" : "");
+  const arc = $("a_" + k);
+  arc.setAttribute("stroke", blocked ? "#D42A1F" : near ? "#E8B400" : has ? "#1C1F22" : "#C9CBC6");
+  arc.setAttribute("stroke-width", has ? Math.max(3, Math.min(10, 10 - cm / 8)).toFixed(1) : "2");
+}
+
+// ---------------- protocol: identical to protocol.h ----------------
+function crc16(bytes) {                       // CRC-16/CCITT-FALSE
+  let crc = 0xffff;
+  for (const b of bytes) {
+    crc ^= b << 8;
+    for (let i = 0; i < 8; i++) crc = crc & 0x8000 ? ((crc << 1) ^ 0x1021) & 0xffff : (crc << 1) & 0xffff;
+  }
+  return crc;
+}
+function frame(seq, type, payload) {         // AA 55 | seq type len | payload | CRC (big-endian)
+  const body = new Uint8Array(3 + payload.length);
+  body[0] = seq & 0xff; body[1] = type; body[2] = payload.length; body.set(payload, 3);
+  const c = crc16(body);
+  const out = new Uint8Array(4 + body.length);
+  out[0] = 0xaa; out[1] = 0x55; out.set(body, 2);
+  out[out.length - 2] = c >> 8; out[out.length - 1] = c & 0xff;
+  return out;
+}
+// [fix] Random per page load: the car keeps one latency baseline per session (see protocol.h)
+const SESSION = (Math.random() * 65536) >>> 0 & 0xffff;
+function velFrame(seq, v, w) {
+  const p = new DataView(new ArrayBuffer(10));
+  p.setInt16(0, Math.round(v * 1000), true);   // mm/s, little-endian
+  p.setInt16(2, Math.round(w * 1000), true);   // mrad/s
+  p.setUint32(4, Math.floor(performance.now()) >>> 0, true);   // [fix] send time: the car drops queued commands
+  p.setUint16(8, SESSION, true);
+  return frame(seq, 0x01, new Uint8Array(p.buffer));
+}
+const stopFrame = (seq) => frame(seq, 0x02, new Uint8Array(0));
+const recallFrame = (seq) => {                // [fix] send time too, like velFrame
+  const p = new DataView(new ArrayBuffer(6));
+  p.setUint32(0, Math.floor(performance.now()) >>> 0, true);
+  p.setUint16(4, SESSION, true);
+  return frame(seq, 0x03, new Uint8Array(p.buffer));
+};   // recall: sent continuously, doubles as heartbeat
+
+function parseStatus(buf) {
+  const b = new Uint8Array(buf);
+  if (b.length < 7 || b[0] !== 0xaa || b[1] !== 0x55 || b[3] !== 0x81) return null;
+  const len = b[4];
+  if (b.length !== 7 + len || len < 4) return null;
+  if (crc16(b.subarray(2, 5 + len)) !== ((b[5 + len] << 8) | b[6 + len])) return null;
+  const d = new DataView(b.buffer, b.byteOffset + 5, len);
+  const s = { state: d.getUint8(0), flags: d.getUint8(1), dist: d.getUint16(2, true) };
+  if (len >= 8) {                              // RSSI fields: 127 / 0xFFFF mean none
+    const rf = d.getInt8(5), pc = d.getUint16(6, true);
+    const rr = d.getInt8(4);                   // [cal] raw RSSI
+    if (rr !== 127) s.rssiRaw = rr;
+    if (rf !== 127) s.rssiFilt = rf;
+    if (pc !== 0xffff) s.phoneCm = pc;
+  }
+  if (len >= 10) {                             // front VL6180 close-range reading
+    const t = d.getUint16(8, true);
+    if (t !== 0xffff) s.tofMm = t;
+  }
+  if (len >= 12) {                             // right ultrasonic (cm), rear VL6180 (mm), 255 = none
+    const rc = d.getUint8(10), rm = d.getUint8(11);
+    if (rc !== 255) s.rightCm = rc;
+    if (rm !== 255) s.rearMm = rm;
+  }
+  if (len >= 13) s.recall = d.getUint8(12);    // nav state: 0 off / 1 plan / 2 turn / 3 drive / 4 follow / 5 escape / 6 paused / 7 arrived / 8 no BLE / 9 gave up
+  return s;
+}
+
+// [web] 0x82 TELEM: measured speed, odometry pose, phone estimate, stall flag
+function parseTelem(buf) {
+  const b = new Uint8Array(buf);
+  if (b.length < 7 || b[0] !== 0xaa || b[1] !== 0x55 || b[3] !== 0x82) return null;
+  const len = b[4];
+  if (b.length !== 7 + len || len < 13) return null;
+  if (crc16(b.subarray(2, 5 + len)) !== ((b[5 + len] << 8) | b[6 + len])) return null;
+  const d = new DataView(b.buffer, b.byteOffset + 5, len);
+  const f = d.getUint8(12);
+  return { v: d.getInt16(0, true) / 1000, x: d.getInt16(2, true) / 100, y: d.getInt16(4, true) / 100,
+           th: d.getInt16(6, true) / 10, px: d.getInt16(8, true) / 100, py: d.getInt16(10, true) / 100,
+           stall: !!(f & 1), ekf: !!(f & 2) };
+}
+
+// [gimbal] 0x83 GIMBAL: camera angles now, targets, state (protocol.h)
+function parseGimbal(buf) {
+  const b = new Uint8Array(buf);
+  if (b.length < 7 || b[0] !== 0xaa || b[1] !== 0x55 || b[3] !== 0x83) return null;
+  const len = b[4];
+  if (b.length !== 7 + len || len < 10) return null;
+  if (crc16(b.subarray(2, 5 + len)) !== ((b[5 + len] << 8) | b[6 + len])) return null;
+  const d = new DataView(b.buffer, b.byteOffset + 5, len);
+  const f = d.getUint8(0);
+  return { running: !!(f & 1), pOk: !!(f & 2), rOk: !!(f & 4), camOk: !!(f & 8), baseOk: !!(f & 16),
+           holding: !!(f & 32), pending: !!(f & 64), mode: d.getUint8(1),
+           p: d.getInt16(2, true) / 10, r: d.getInt16(4, true) / 10,
+           tp: d.getInt16(6, true) / 10, tr: d.getInt16(8, true) / 10 };
+}
+
+// ---------------- WebSocket ----------------
+let ws = null, online = false, status = null, rxCount = 0, rxRate = 0, telem = null;
+function connect() {
+  ws = new WebSocket("ws://" + (location.host || "192.168.4.1") + "/ws");
+  ws.binaryType = "arraybuffer";
+  ws.onopen = () => { online = true; render(); };
+  ws.onclose = () => {
+    online = false; status = null; telem = null; gim = null;   // [gimbal]
+    resetControls();                             // [fix] after a reconnect nothing resumes by itself
+    render(); setTimeout(connect, 1000);
+  };
+  ws.onerror = () => ws.close();
+  ws.onmessage = (ev) => {
+    const s = parseStatus(ev.data);
+    if (s) { status = s; rxCount++; calSample(s); render(); return; }
+    const t = parseTelem(ev.data);
+    if (t) { telem = t; addTrail(t); render(); drawMap(); return; }
+    const g = parseGimbal(ev.data);              // [gimbal]
+    if (g) { gim = g; renderGim(); }
+  };
+}
+setInterval(() => { rxRate = rxCount; rxCount = 0; render(); renderGim(); }, 1000);   // [gimbal] renderGim
+
+// ---------------- rendering ----------------
+function render() {
+  const island = $("island");
+  const st = status ? STATES[status.state] ?? "TIMEOUT" : null;
+  const rs = recall && status && status.recall ? status.recall : 0;   // recall state reported by the car
+  const stall = !!(online && telem && telem.stall);                    // [web] wheel guard fired
+  island.className = "island" + (online ? " on" : "") +
+    (estop ? " stop" : st === "HOLD" || st === "BACKING" ? " warn" : st === "TIMEOUT" ? " stop"
+     : rs === RS_NOSIG || rs === RS_GIVEUP || stall ? " warn" : "");
+  $("islandText").textContent = estop ? T("estopOn") : !online || !st ? T("offline")
+    : stall ? T("stall")
+    : rs && st === "NORMAL" ? (rs === RS_ARRIVED ? T("recallDone") : T("recallOn") + " · " + T("R" + rs)) : T(st);
+
+  const note = $("note");
+  const side = !!(status && status.flags & 8);
+  const rear = !!(status && status.flags & 32);
+  note.textContent = !online ? T("noteOffline")
+                   : st && st !== "NORMAL" ? T("note" + st)
+                   : status && status.flags & 64 && !estop ? T("noteLatched")   // [fix] car-side stop latch
+                   : stall ? T("stall")
+                   : rs === RS_NOSIG ? T("noteNoBle")
+                   : rs === RS_GIVEUP ? T("noteGiveUp")
+                   : rear ? T("noteRear")
+                   : side ? T("noteSide") : "";
+  note.className = "note" + (st === "HOLD" || st === "BACKING" || side || rear || stall ? " warn" : "");
+  $("vreal").textContent = online && telem ? `${T("real")} ${telem.v.toFixed(2)}` : "";
+  $("pose").textContent = online && telem
+    ? `x ${telem.x.toFixed(2)}  y ${telem.y.toFixed(2)}  ${Math.round(telem.th)}°` : "—";
+  const fl = status ? status.flags : 0;
+  const front = status && status.dist !== 0xffff ? status.dist / 10 : null;
+  const tofSrc = front !== null && status.tofMm !== undefined && status.tofMm <= status.dist;
+  setDir("front", front, !!(fl & 2), 40, tofSrc ? T("tof") : "");
+  setDir("right", status ? status.rightCm : null, side, 40, "");
+  setDir("rear", status && status.rearMm !== undefined ? status.rearMm / 10 : null, rear, 15,
+         status && status.rearMm === undefined ? T("rearClear") : "");
+
+  $("rssi").textContent = status && status.rssiFilt !== undefined ? `${String(status.rssiFilt).replace("-", "\u2212")} dBm` : "—";
+  $("phone").textContent = status && status.phoneCm !== undefined ? (status.phoneCm / 100).toFixed(1) + " m" : "—";
+  $("link").textContent = online ? `${rxRate} Hz` : "—";
+  renderRecall();
+}
+
+// ---------------- joystick ----------------
+let jx = 0, jy = 0;
+const pad = $("pad"), knob = $("knob");
+function setStick(x, y) {
+  const r = Math.hypot(x, y);
+  if (r > 1) { x /= r; y /= r; }
+  jx = x; jy = y;
+  const travel = pad.clientWidth * 0.31;
+  knob.style.transform = `translate(${x * travel}px, ${-y * travel}px)`;
+}
+function fromEvent(e) {
+  const rc = pad.getBoundingClientRect();
+  setStick((e.clientX - rc.left - rc.width / 2) / (rc.width / 2),
+           -(e.clientY - rc.top - rc.height / 2) / (rc.height / 2));
+}
+pad.addEventListener("pointerdown", (e) => { if (estop) return; if (recall) { recall = false; render(); } pad.setPointerCapture(e.pointerId); pad.classList.add("dragging"); fromEvent(e); });
+pad.addEventListener("pointermove", (e) => { if (pad.classList.contains("dragging")) fromEvent(e); });
+const release = () => { pad.classList.remove("dragging"); setStick(0, 0); };
+pad.addEventListener("pointerup", release);
+pad.addEventListener("pointercancel", release);
+$("vmax").oninput = (e) => ($("vmaxOut").textContent = (+e.target.value).toFixed(2) + " m/s");
+
+const WMAX = 2.0, DEAD = 0.08;
+function command() {
+  const dz = (a) => (Math.abs(a) < DEAD ? 0 : a);
+  // stick right = turn right = negative omega. Reversing, the turn is mirrored like a car
+  // backing up, so the car goes where the stick points (back-right -> rear swings right).
+  const v = dz(jy) * +$("vmax").value;
+  return { v, w: -dz(jx) * WMAX * (v < 0 ? -1 : 1) };
+}
+
+// ---------------- stop button ----------------
+let estop = false;
+function renderEstop() {
+  $("estopText").textContent = estop ? T("estopLatched") : T("estop");
+  $("estop").classList.toggle("latched", estop);
+  $("estop").setAttribute("aria-pressed", estop ? "true" : "false");
+}
+$("estop").onclick = () => {
+  estop = !estop;
+  if (estop) { release(); recall = false; if (navigator.vibrate) navigator.vibrate([200, 80, 200]); }
+  renderEstop(); render();
+};
+
+// ---------------- recall ----------------
+// While on, send CMD_RECALL at 20 Hz (also the heartbeat). Touching the joystick, the stop button or this button again ends recall.
+let recall = false;
+function renderRecall() {
+  const b = $("recall");
+  const rs = recall && status && status.recall ? status.recall : 0;
+  b.disabled = estop;
+  b.classList.toggle("active", recall && rs !== RS_ARRIVED);
+  b.classList.toggle("done", recall && rs === RS_ARRIVED);
+  b.setAttribute("aria-pressed", recall ? "true" : "false");
+  if (!recall) {
+    $("recallText").textContent = T("recall");
+    $("recallSub").textContent = status && status.phoneCm !== undefined ? (status.phoneCm / 100).toFixed(1) + " m" : "";
+  } else if (rs === RS_ARRIVED) {
+    $("recallText").textContent = T("recallDone");
+    $("recallSub").textContent = T("recallEnd");
+  } else {
+    $("recallText").textContent = T("recallOn");
+    $("recallSub").textContent = (rs ? T("R" + rs) + " · " : "") + T("recallCancel");
+  }
+}
+$("recall").onclick = () => {
+  if (estop) return;
+  recall = !recall;
+  release();
+  setMap(recall);                                  // [web] recall: show the map instead of the stick
+  render();
+};
+
+// ---------------- [web] trail map ----------------
+// Odometry frame: x = forward at boot, y = left. Drawn with forward = up, left = left.
+// Auto-fits the trail and the phone estimate; grid lines every 0.5 m.
+let trail = [];
+function addTrail(t) {
+  const last = trail[trail.length - 1];
+  if (!last || Math.hypot(t.x - last.x, t.y - last.y) >= 0.02) trail.push({ x: t.x, y: t.y });
+  if (trail.length > 3000) trail.shift();
+}
+$("mapClear").onclick = (e) => { e.preventDefault(); trail = []; drawMap(); };
+// Map and joystick share one place. Recall switches to the map (the stick is not used then),
+// ending recall switches back; the small button switches by hand.
+let showMap = false;
+function setMap(on) {
+  showMap = on;
+  $("stick").classList.toggle("showmap", on);
+  $("mapToggle").textContent = on ? T("stick") : T("map");
+  if (!on) release();
+  drawMap();
+}
+$("mapToggle").onclick = () => setMap(!showMap);
+
+// ---------------- [cal] RSSI calibration ----------------
+// 30 s of raw RSSI from STATUS (10 Hz) at 1 m and at 3 m -> mean, spread, A, n = (A - RSSI@3m) / 4.77
+const CAL_MS = 30000;
+let cal = { run: null, t0: 0, xs: [], res: {} };
+function setCal(on) {
+  $("stick").classList.toggle("showcal", on);
+  if (on) { release(); if (showMap) setMap(false); }
+  renderCal();
+}
+$("rssi").parentElement.onclick = () => setCal(!$("stick").classList.contains("showcal"));
+$("calClose").onclick = () => setCal(false);
+function calStart(k) { cal.run = k; cal.t0 = performance.now(); cal.xs = []; renderCal(); }
+$("cal1").onclick = () => calStart("1");
+$("cal3").onclick = () => calStart("3");
+function calSample(s) {
+  if (!cal.run || s.rssiRaw === undefined) return;
+  cal.xs.push(s.rssiRaw);
+  if (performance.now() - cal.t0 >= CAL_MS) {
+    const n = cal.xs.length, m = cal.xs.reduce((a, b) => a + b, 0) / n;
+    const sd = Math.sqrt(cal.xs.reduce((a, b) => a + (b - m) * (b - m), 0) / Math.max(1, n - 1));
+    cal.res[cal.run] = { m, sd, n };
+    cal.run = null;
+  }
+  renderCal();
+}
+function renderCal() {
+  if (!$("stick").classList.contains("showcal")) return;
+  $("calLive").textContent = status && status.rssiRaw !== undefined ? status.rssiRaw + " dBm" : "—";
+  $("cal1").disabled = $("cal3").disabled = !!cal.run;
+  const f = (r) => r ? `${r.m.toFixed(1)} dBm  σ ${r.sd.toFixed(1)} dB  (N ${r.n})` : "—";
+  const lines = [`1 m: ${f(cal.res["1"])}`, `3 m: ${f(cal.res["3"])}`];
+  if (cal.run) lines.push(`${T("calRun")} ${cal.run} m … ${Math.ceil((CAL_MS - (performance.now() - cal.t0)) / 1000)} s, N ${cal.xs.length}`);
+  if (cal.res["1"] && cal.res["3"]) {
+    const A = cal.res["1"].m, n = (A - cal.res["3"].m) / 4.771;
+    lines.push(`A = ${A.toFixed(1)}   n = ${n.toFixed(2)}`);
+  }
+  $("calRes").innerHTML = lines.join("<br>");
+}
+function drawMap() {
+  const c = $("map");
+  if (!showMap || !c.clientWidth) return;
+  const dpr = window.devicePixelRatio || 1, W = c.clientWidth, H = c.clientHeight;
+  if (c.width !== Math.round(W * dpr)) { c.width = Math.round(W * dpr); c.height = Math.round(H * dpr); }
+  const g = c.getContext("2d");
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.clearRect(0, 0, W, H);
+
+  const pts = trail.slice();
+  if (telem) pts.push({ x: telem.x, y: telem.y });
+  if (telem && telem.ekf) pts.push({ x: telem.px, y: telem.py });
+  pts.push({ x: 0, y: 0 });
+  let minX = Math.min(...pts.map((p) => p.x)), maxX = Math.max(...pts.map((p) => p.x));
+  let minY = Math.min(...pts.map((p) => p.y)), maxY = Math.max(...pts.map((p) => p.y));
+  const pad = 0.5;
+  minX -= pad; maxX += pad; minY -= pad; maxY += pad;
+  const sc = Math.min(H / Math.max(maxX - minX, 1.5), W / Math.max(maxY - minY, 1.5));   // px per metre
+  const cx = (minY + maxY) / 2, cy = (minX + maxX) / 2;
+  const toS = (x, y) => [W / 2 - (y - cx) * sc, H / 2 - (x - cy) * sc];   // world -> screen
+
+  g.strokeStyle = "#E6E7E3"; g.lineWidth = 1;                              // 0.5 m grid
+  const step = 0.5;
+  for (let y = Math.floor((cx - W / 2 / sc) / step) * step; y <= cx + W / 2 / sc; y += step) {
+    const [sx] = toS(0, y); g.beginPath(); g.moveTo(sx, 0); g.lineTo(sx, H); g.stroke();
+  }
+  for (let x = Math.floor((cy - H / 2 / sc) / step) * step; x <= cy + H / 2 / sc; x += step) {
+    const [, sy] = toS(x, 0); g.beginPath(); g.moveTo(0, sy); g.lineTo(W, sy); g.stroke();
+  }
+  const [ox, oy] = toS(0, 0);                                               // start point
+  g.fillStyle = "#C9CBC6"; g.beginPath(); g.arc(ox, oy, 4, 0, 7); g.fill();
+
+  if (pts.length > 2) {                                                     // trail
+    g.strokeStyle = "#6C7176"; g.lineWidth = 2; g.lineJoin = "round"; g.beginPath();
+    trail.forEach((p, i) => { const [sx, sy] = toS(p.x, p.y); i ? g.lineTo(sx, sy) : g.moveTo(sx, sy); });
+    if (telem) { const [sx, sy] = toS(telem.x, telem.y); g.lineTo(sx, sy); }
+    g.stroke();
+  }
+  if (telem && telem.ekf) {                                                 // phone estimate
+    const [px, py] = toS(telem.px, telem.py);
+    g.fillStyle = "#2F8F55"; g.beginPath(); g.arc(px, py, 7, 0, 7); g.fill();
+    g.strokeStyle = "rgba(47,143,85,.35)"; g.lineWidth = 2; g.beginPath(); g.arc(px, py, 14, 0, 7); g.stroke();
+  }
+  if (telem) {                                                              // car: arrow along the heading
+    const [sx, sy] = toS(telem.x, telem.y), a = telem.th * Math.PI / 180;
+    const fx = -Math.sin(a), fy = -Math.cos(a);                             // screen direction of "forward"
+    g.fillStyle = "#1C1F22"; g.beginPath();
+    g.moveTo(sx + fx * 12, sy + fy * 12);
+    g.lineTo(sx - fx * 7 + fy * 7, sy - fy * 7 - fx * 7);
+    g.lineTo(sx - fx * 7 - fy * 7, sy - fy * 7 + fx * 7);
+    g.closePath(); g.fill();
+  }
+  $("mapInfo").textContent = (telem && telem.ekf ? T("mapPhone") + " · " : "") + T("mapScale");
+}
+window.addEventListener("resize", drawMap);
+
+// [fix] Link lost or page hidden: drop the stick and recall, so a reconnect never resumes an
+// old motion. The user has to touch the stick or press recall again.
+function resetControls() {
+  if (typeof release === "function") release();
+  recall = false;
+}
+document.addEventListener("visibilitychange", () => { if (document.hidden) { resetControls(); render(); } });
+
+// ---------------- [gimbal] mini attitude indicator + panel ----------------
+// Tap the little horizon: panel with "constant angle" (level, the boot default) and "set angle"
+// (pitch / roll sliders, sent every 100 ms while dragging). The horizon shows the camera's real
+// attitude from 0x83; the yellow dashed line is where the horizon will be at the target.
+const GIM_PMAX = 90, GIM_RMAX = 45, GIM_K = 0.4;   // deg, deg, px per deg on the indicator
+let gim = null;                                     // last 0x83
+const gimUi = { mode: 0, p: 0, r: 0, touched: false, lastSend: 0, timer: 0 };
+let gseq = 0;
+function gimFrame(mode, p, r) {
+  const d = new DataView(new ArrayBuffer(5));
+  d.setUint8(0, mode);
+  d.setInt16(1, Math.round(p * 10), true);          // 0.1 deg, little-endian
+  d.setInt16(3, Math.round(r * 10), true);
+  gseq = (gseq + 1) & 0xff;
+  return frame(gseq, 0x04, new Uint8Array(d.buffer));
+}
+function gimSend() {
+  if (!online || !ws || ws.readyState !== 1) return;
+  ws.send(gimFrame(gimUi.mode, gimUi.p, gimUi.r));
+  gimUi.lastSend = performance.now();
+}
+function gimSendSoon() {                            // at most every 100 ms, last value always sent
+  const wait = 100 - (performance.now() - gimUi.lastSend);
+  if (wait <= 0) { clearTimeout(gimUi.timer); gimUi.timer = 0; gimSend(); }
+  else if (!gimUi.timer) gimUi.timer = setTimeout(() => { gimUi.timer = 0; gimSend(); }, wait);
+}
+const clampv = (x, m) => Math.max(-m, Math.min(m, x));
+const horizonXf = (p, r) => `rotate(${(-r).toFixed(1)}) translate(0 ${clampv(p * GIM_K, 30).toFixed(1)})`;
+const fmtDeg = (x) => (x > 0 ? "+" : "") + Math.round(x) + "°";
+
+function renderGim() {
+  const g = online ? gim : null;
+  // until the user touches the panel, follow what the gimbal is doing (e.g. after a page reload)
+  if (g && !gimUi.touched) {
+    gimUi.mode = g.mode === 1 ? 1 : 0;
+    if (gimUi.mode === 1) { gimUi.p = g.tp; gimUi.r = g.tr; }
+  }
+  const st = !g ? "off" : !g.running ? "cal" : !g.camOk ? "err" : "ok";
+  $("gim").dataset.s = st;
+  $("gimWorld").setAttribute("transform", horizonXf(g ? g.p : 0, g ? g.r : 0));
+  const tp = gimUi.mode === 1 ? gimUi.p : 0, tr = gimUi.mode === 1 ? gimUi.r : 0;
+  $("gimTgt").setAttribute("transform", horizonXf(tp, tr));
+  $("gimTgt").style.display = g && g.running ? "" : "none";
+
+  $("gimLevel").classList.toggle("on", gimUi.mode === 0);
+  $("gimSet").classList.toggle("on", gimUi.mode === 1);
+  $("gimPanel").classList.toggle("level", gimUi.mode === 0);
+  if (document.activeElement !== $("gimP")) $("gimP").value = gimUi.p;
+  if (document.activeElement !== $("gimR")) $("gimR").value = gimUi.r;
+  $("gimPv").textContent = fmtDeg(gimUi.p);
+  $("gimRv").textContent = fmtDeg(gimUi.r);
+  let t;
+  if (st === "off") t = T("gimOff");
+  else if (st === "cal") t = T("gimCal");
+  else if (st === "err") t = T("gimImu");
+  else t = `${T("gimReal")}  P ${fmtDeg(g.p)}  R ${fmtDeg(g.r)}` + (g.pending ? `  · ${T("gimPend")}` : "");
+  $("gimSt").textContent = t;
+}
+$("gimBtn").onclick = () => {
+  const open = $("gimPanel").hidden;
+  $("gimPanel").hidden = !open;
+  $("gimBtn").setAttribute("aria-expanded", open ? "true" : "false");
+};
+$("gimLevel").onclick = () => { gimUi.mode = 0; gimUi.touched = true; gimSend(); renderGim(); };
+$("gimSet").onclick = () => { gimUi.mode = 1; gimUi.touched = true; gimSend(); renderGim(); };
+for (const [id, key, max] of [["gimP", "p", GIM_PMAX], ["gimR", "r", GIM_RMAX]]) {
+  $(id).oninput = (e) => {
+    gimUi[key] = clampv(+e.target.value, max);
+    gimUi.mode = 1; gimUi.touched = true;          // moving a slider means "set angle"
+    renderGim(); gimSendSoon();
+  };
+  $(id).onchange = () => { gimSend(); };          // released: make sure the last value went out
+}
+
+// ---------------- 20 Hz sender ----------------
+let seq = 0;
+setInterval(() => {
+  if (!online || ws.readyState !== 1 || document.hidden) return;   // page hidden: stop sending -> car times out and stops
+  if (ws.bufferedAmount > 0) return;   // [fix] previous frame still unsent (Wi-Fi stalled): don't build a queue
+  if (estop) ws.send(stopFrame(seq));
+  else if (recall) ws.send(recallFrame(seq));
+  else { const c = command(); ws.send(velFrame(seq, c.v, c.w)); }
+  seq = (seq + 1) & 0xff;
+}, 50);
+
+applyText(); connect();
+</script>
+</body>
+</html>

@@ -1,0 +1,16 @@
+// car.gatt - BLE GATT database; BTstack's compile_gatt.py turns it into car.h at build time.
+//
+// The command/status service reuses the Nordic UART Service (NUS) UUIDs, so nRF Connect and
+// generic "BLE UART" apps recognise it.
+//   6E400002 (RX, phone -> car): write command frames, same format as UDP
+//   6E400003 (TX, car -> phone): status frames as notifications
+
+PRIMARY_SERVICE, GAP_SERVICE
+CHARACTERISTIC, GAP_DEVICE_NAME, READ, "PicoCar"
+
+PRIMARY_SERVICE, GATT_SERVICE
+CHARACTERISTIC, GATT_DATABASE_HASH, READ,
+
+PRIMARY_SERVICE, 6E400001-B5A3-F393-E0A9-E50E24DCCA9E
+CHARACTERISTIC, 6E400002-B5A3-F393-E0A9-E50E24DCCA9E, WRITE | WRITE_WITHOUT_RESPONSE | DYNAMIC,
+CHARACTERISTIC, 6E400003-B5A3-F393-E0A9-E50E24DCCA9E, NOTIFY | DYNAMIC,
